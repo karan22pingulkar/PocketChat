@@ -62,7 +62,7 @@ frontend/src/
 
 - API base URL → `frontend/.env` → `VITE_API_URL`
 - Every request goes through `api()` in `api/client.ts` — token header is automatic
-- To make chat real, in `ChatPage.tsx` replace `mockMessages` + `messagesByChat` state with `getMessages()` / `sendMessage()` / `uploadFile()` from `api/messages.ts`
+- `ChatPage.tsx` calls `getMessages()` / `sendMessage()` / `uploadFile()` from `api/messages.ts` — one message stream; sidebar chats are filtered views (links / files / all)
 - Expected backend endpoints (design FastAPI to match):
   - `POST /auth/register` `{email, password}` → `{access_token}`
   - `POST /auth/login` `{email, password}` → `{access_token}`

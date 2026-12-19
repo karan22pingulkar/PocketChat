@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, CheckCheck, Paperclip, Send, Smile } from "lucide-react";
 import type { Chat, Message } from "./types";
+import { getMessages, sendMessage as apiSendMessage, uploadFile } from "./api/messages";
 import Sidebar from "./Sidebar";
 import "./chat.css";
 
@@ -16,19 +17,14 @@ function isEmojiOnly(text: string) {
     return trimmed.length > 0 && trimmed.length <= 6 && /^[\p{Extended_Pictographic}\u200d\ufe0f\s]+$/u.test(trimmed);
 }
 
-const mockMessages: Message[] = [
-    { id: 1, text: "Hey! This is my private space.", createdAt: "10:14 AM", isMine: true, status: "seen" },
-    { id: 2, text: "I can save notes, links and files here.", createdAt: "10:15 AM", isMine: true, status: "seen" },
-    { id: 3, text: "It will sync across my devices once the backend is ready.", createdAt: "10:16 AM", isMine: true, status: "seen" },
-];
+// backend gives createdAt as an ISO date; we show a short clock time
+function formatTime(iso: string) {
+    return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function ChatPage() {
     const [activeChat, setActiveChat] = useState(1);
-    const [messagesByChat, setMessagesByChat] = useState<Record<number, Message[]>>({
-        1: mockMessages,
-        2: [],
-        3: [],
-    });
+    const [messages, setMessages] = useState<Message[]>([]); // the real stream from the API
     const [text, setText] = useState("");
     const [showEmoji, setShowEmoji] = useState(false);
     const [mobileChatOpen, setMobileChatOpen] = useState(false);
@@ -39,12 +35,18 @@ export default function ChatPage() {
 
     const emojis = ["😀", "😂", "😍", "👍", "🔥", "🎉", "😭", "🙏"];
 
-    const messages = messagesByChat[activeChat] ?? [];
+    // one message stream; each sidebar chat is a filtered VIEW of it.
+    // saved = everything, links = texts containing a url, files = has attachment
+    const links = messages.filter((m) => /https?:\/\//.test(m.text));
+    const files = messages.filter((m) => m.attachment);
+    const listFor = (chatId: number) => (chatId === 1 ? messages : chatId === 2 ? links : files);
+
+    const view = listFor(activeChat);
     const activeChatData = chats.find((c) => c.id === activeChat);
 
     // sidebar preview + time show the latest message of each chat
     const sidebarChats = chats.map((c) => {
-        const lastMsg = (messagesByChat[c.id] ?? []).slice(-1)[0];
+        const lastMsg = listFor(c.id).slice(-1)[0];
         return {
             ...c,
             preview: lastMsg
@@ -52,48 +54,43 @@ export default function ChatPage() {
                     ? "📎 " + lastMsg.attachment.fileName
                     : lastMsg.text
                 : c.preview,
-            time: lastMsg ? lastMsg.createdAt : c.time,
+            time: lastMsg ? formatTime(lastMsg.createdAt) : c.time,
         };
     });
+
+    // load your real messages once when the page opens
+    useEffect(() => {
+        getMessages()
+            .then(setMessages)
+            .catch((err) => console.error("could not load messages", err));
+    }, []);
 
     // scroll to bottom whenever a new message is added
     useEffect(() => {
         bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages]);
+    }, [view]);
 
     function updateStatus(messageId: number, status: Message["status"]) {
-        setMessagesByChat((prev) => ({
-            ...prev,
-            [activeChat]: (prev[activeChat] ?? []).map((m) =>
-                m.id === messageId ? { ...m, status } : m
-            ),
-        }));
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, status } : m)));
     }
 
-    function addMessage(newMessage: Message) {
-        setMessagesByChat((prev) => ({
-            ...prev,
-            [activeChat]: [...(prev[activeChat] ?? []), newMessage],
-        }));
-
-        // whatsapp style: sent -> delivered -> seen
-        setTimeout(() => updateStatus(newMessage.id, "delivered"), 700);
-        setTimeout(() => updateStatus(newMessage.id, "seen"), 1600);
+    // whatsapp-style tick simulation until we have real delivery state
+    function simulateTicks(messageId: number) {
+        setTimeout(() => updateStatus(messageId, "delivered"), 700);
+        setTimeout(() => updateStatus(messageId, "seen"), 1600);
     }
 
-    function sendMessage() {
+    async function sendMessage() {
         if (text.trim() === "") return;
-
-        addMessage({
-            id: Date.now(),
-            text: text,
-            createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isMine: true,
-            status: "sent",
-        });
-
-        setText("");
-        setShowEmoji(false);
+        try {
+            const msg = await apiSendMessage(text); // POST /messages -> saved in the db
+            setMessages((prev) => [...prev, msg]);
+            simulateTicks(msg.id);
+            setText("");
+            setShowEmoji(false);
+        } catch (err) {
+            console.error("send failed", err);
+        }
     }
 
     function handleKeyDown(e: React.KeyboardEvent) {
@@ -102,24 +99,16 @@ export default function ChatPage() {
         }
     }
 
-    function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
         const file = e.target.files?.[0];
         if (!file) return;
-
-        addMessage({
-            id: Date.now(),
-            text: "",
-            createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            isMine: true,
-            status: "sent",
-            attachment: {
-                id: Date.now(),
-                fileName: file.name,
-                fileUrl: URL.createObjectURL(file),
-                fileType: file.type,
-            },
-        });
-
+        try {
+            const msg = await uploadFile(file); // POST /messages/attachments -> saved in the db
+            setMessages((prev) => [...prev, msg]);
+            simulateTicks(msg.id);
+        } catch (err) {
+            console.error("upload failed", err);
+        }
         e.target.value = ""; // reset so picking the same file twice still works
     }
 
@@ -165,11 +154,11 @@ export default function ChatPage() {
                 <div className="messages">
                     <div className="date-divider"><span>Today</span></div>
 
-                    {messages.length === 0 && (
+                    {view.length === 0 && (
                         <div className="empty-chat">No messages yet. Say hi to yourself!</div>
                     )}
 
-                    {messages.map((msg) => (
+                    {view.map((msg) => (
                         <div key={msg.id} className={`msg-row ${msg.isMine ? "mine" : ""}`}>
                             <div className={`bubble ${msg.text && isEmojiOnly(msg.text) ? "big-emoji" : ""}`}>
                                 {msg.attachment ? (
@@ -194,7 +183,7 @@ export default function ChatPage() {
                                     msg.text
                                 )}
                                 <div className="msg-time">
-                                    {msg.createdAt}
+                                    {formatTime(msg.createdAt)}
                                     {msg.isMine &&
                                         (msg.status === "sent" ? (
                                             <Check size={13} className="tick" />
