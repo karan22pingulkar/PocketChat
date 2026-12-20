@@ -7,6 +7,12 @@ import os
 # in deployment we set DATABASE_URL env var to our Postgres url — same code works.
 DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./pocketchat.db")
 
+# postgres hosts give "postgresql://" but SQLAlchemy needs "postgresql+psycopg://"
+# to use the psycopg v3 driver — rewrite it so a pasted url just works.
+if DATABASE_URL.startswith("postgres"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
 # sqlite only: allows the file to be shared across requests. Postgres doesn't need it.
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 
