@@ -85,7 +85,7 @@ def message_json(m: Message, base_url: str) -> dict:
 
 
 # ---- routes ----
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])  # uptime monitors ping with HEAD, browsers use GET
 def home():
     return {"message": "PocketChat backend is running"}
 
